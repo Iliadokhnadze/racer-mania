@@ -9,18 +9,20 @@
     html, body {
       margin: 0;
       padding: 0;
-      width: 100vw;
-      height: 100vh;
+      width: 100%;
+      height: 100%;
       overflow: hidden;
       background: #090b10;
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
       color: #f8fafc;
+      overscroll-behavior: none;
     }
 
     #gameViewport {
       position: relative;
-      width: 100vw;
+      width: 100%;
       height: 100vh;
+      height: 100dvh;
       overflow: hidden;
       background: radial-gradient(circle at 50% 25%, #2b1328 0%, #0b0e17 70%);
     }
@@ -44,6 +46,11 @@
       inset: 0;
       z-index: 20;
       pointer-events: none;
+      padding:
+        max(0.75rem, env(safe-area-inset-top))
+        max(0.75rem, env(safe-area-inset-right))
+        max(0.75rem, env(safe-area-inset-bottom))
+        max(0.75rem, env(safe-area-inset-left));
     }
 
     .hud-interactive {
@@ -112,6 +119,7 @@
       border: 1px solid rgba(255, 255, 255, 0.22);
       backdrop-filter: blur(8px);
       transition: transform 0.08s ease, background 0.08s ease, border-color 0.08s ease;
+      touch-action: none;
     }
 
     .touch-pad-btn.active {
@@ -150,4 +158,263 @@
     .gauge-tick-major {
       stroke: #fbbf24;
       stroke-width: 2;
+    }
+
+    #screenTitle,
+    #screenCareer,
+    #screenGarage,
+    #screenPause,
+    #screenResult {
+      overflow-y: auto;
+      max-height: calc(100vh - 1.5rem);
+      max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1.5rem);
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    #screenGarage {
+      margin-top: auto;
+      margin-bottom: auto;
+    }
+
+    #garagePreviewCanvas {
+      height: clamp(130px, 24vh, 230px);
+    }
+
+    button,
+    select {
+      touch-action: manipulation;
+    }
+
+    @media (pointer: coarse), (max-width: 700px) and (orientation: portrait), (max-height: 500px) and (orientation: landscape) {
+      .heat-pulse {
+        animation: none;
+      }
+
+      #screenRaceHud {
+        position: relative;
+      }
+
+      #screenRaceHud > div:first-child > .glass-panel:first-child {
+        min-width: 0;
+        max-width: calc(100% - clamp(136px, 38vw, 148px));
+        padding: 0.45rem 0.55rem;
+      }
+
+      #screenRaceHud > div:first-child > .glass-panel:first-child > div:first-child {
+        flex-wrap: wrap;
+        column-gap: 0.35rem;
+        row-gap: 0.1rem;
+      }
+
+      #screenRaceHud > div:first-child > .glass-panel:last-child {
+        position: absolute;
+        top: 5.8rem;
+        right: 0;
+        width: clamp(128px, 38vw, 148px);
+        padding: 0.35rem 0.5rem;
+      }
+
+      #screenRaceHud > div:first-child > .glass-panel:last-child .w-32 {
+        width: 100%;
+      }
+
+      #raceSecondaryStat {
+        overflow-wrap: anywhere;
+        font-size: 10px;
+      }
+
+      #screenRaceHud > div:last-child {
+        display: grid;
+        grid-template-areas: "steering driving";
+        grid-template-columns: 1fr 1fr;
+        align-items: end;
+        gap: 0.5rem;
+      }
+
+      .race-steering-controls {
+        grid-area: steering;
+        justify-self: start;
+        gap: 0.35rem;
+      }
+
+      .race-gauges {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: clamp(128px, 38vw, 148px);
+        max-width: 42%;
+        padding: 0.35rem 0.5rem;
+      }
+
+      .race-gauges .gauge-svg {
+        width: clamp(42px, 12vw, 52px);
+        height: clamp(42px, 12vw, 52px);
+      }
+
+      .race-gauges > div:nth-child(2) {
+        margin-top: 0.1rem;
+        padding: 0;
+      }
+
+      .race-gauges > div:nth-child(2) > div:first-child {
+        font-size: 8px;
+        margin-bottom: 0.1rem;
+      }
+
+      .race-gauges > div:nth-child(2) .h-2\.5 {
+        height: 0.35rem;
+      }
+
+      .race-driving-controls {
+        grid-area: driving;
+        justify-self: end;
+        gap: 0.35rem;
+      }
+
+      .race-steering-controls .touch-pad-btn {
+        width: clamp(48px, 13vw, 58px);
+        height: clamp(48px, 13vw, 58px);
+      }
+
+      .race-driving-controls .touch-pad-btn {
+        min-width: 44px;
+        height: clamp(48px, 13vw, 58px);
+        padding-left: 0.5rem;
+        padding-right: 0.5rem;
+      }
+
+      .gauge-svg {
+        width: clamp(54px, 16vw, 76px);
+        height: clamp(54px, 16vw, 76px);
+      }
+
+      #screenRaceHud .glass-panel {
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
+      }
+    }
+
+    @media (pointer: coarse) and (orientation: landscape), (max-height: 500px) and (orientation: landscape) {
+      .hud-layer {
+        padding-top: max(0.35rem, env(safe-area-inset-top));
+        padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+      }
+
+      #screenRaceHud {
+        padding-top: 0;
+        padding-bottom: 0;
+      }
+
+      #screenRaceHud > div:last-child {
+        display: flex;
+        gap: 0.5rem;
+      }
+
+      .race-steering-controls,
+      .race-driving-controls {
+        gap: 0.3rem;
+      }
+
+      .race-steering-controls .touch-pad-btn,
+      .race-driving-controls .touch-pad-btn {
+        min-width: 42px;
+        width: auto;
+        height: 44px;
+      }
+
+      .gauge-svg {
+        width: clamp(50px, 11vh, 66px);
+        height: clamp(50px, 11vh, 66px);
+      }
+
+      .race-gauges {
+        padding: 0.25rem 0.4rem;
+      }
+
+      #screenRaceHud > div:first-child > .glass-panel {
+        padding: 0.4rem 0.55rem;
+      }
+    }
+
+    @media (max-width: 420px) and (orientation: portrait) {
+      #screenTitle {
+        padding: 1.1rem;
+      }
+
+      #screenTitle h1 {
+        font-size: clamp(2.25rem, 11vw, 3rem);
+      }
+
+      #screenTitle p {
+        margin-bottom: 1rem;
+      }
+
+      #screenTitle .mt-6 {
+        margin-top: 1rem;
+        padding-top: 0.75rem;
+      }
+
+      #screenCareer,
+      #screenGarage,
+      #screenPause,
+      #screenResult {
+        padding: 1rem;
+      }
+
+      #screenCareer > div:first-child,
+      #screenGarage > div:first-child {
+        align-items: flex-start;
+      }
+
+      #screenCareer > div:first-child > div:last-child {
+        width: 100%;
+      }
+
+      #screenCareer > div:first-child > div:last-child button {
+        flex: 1;
+      }
+
+      #screenRaceHud > div:first-child {
+        gap: 0.35rem;
+      }
+
+      #screenRaceHud > div:first-child > .glass-panel {
+        padding: 0.45rem 0.55rem;
+      }
+
+      #screenRaceHud > div:first-child .w-32 {
+        width: 4.5rem;
+      }
+    }
+
+    @media (max-height: 500px) and (orientation: landscape) {
+      #screenTitle,
+      #screenCareer,
+      #screenGarage,
+      #screenPause,
+      #screenResult {
+        max-height: calc(100dvh - 0.75rem);
+      }
+
+      #screenTitle {
+        padding: 1rem;
+      }
+
+      #screenTitle p {
+        margin-bottom: 0.75rem;
+      }
+
+      #screenTitle .mt-6 {
+        margin-top: 0.75rem;
+        padding-top: 0.5rem;
+      }
+
+      #screenGarage {
+        padding: 0.75rem;
+      }
+
+      #garagePreviewCanvas {
+        height: 120px;
+      }
     }

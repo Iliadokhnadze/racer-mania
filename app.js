@@ -60,36 +60,40 @@
           id: 'highway_battle',
           title: 'Highway Battle',
           mode: 'battle',
-          distance: 3200,
+          distance: 7000,
           reward: 14000,
           repReward: 250,
           heatLevel: 1,
-          rivalSpeed: 214,
+          racerSpeeds: [214],
           summary: 'Outrun the rival street racer down the sunset coastal expressway while weaving through traffic.'
         },
         {
           id: 'cost_to_state',
           title: 'Cost to State',
           mode: 'pursuit',
-          distance: 3800,
+          distance: 11000,
           reward: 22000,
           repReward: 420,
           heatLevel: 3,
-          rivalSpeed: 0,
-          summary: 'Survive aggressive Tri-City PD interceptors and smash cruisers for Takedown cash bonuses.'
+          racerSpeedOffsets: [18, 15, 12, 9, 6, 3, 0],
+          summary: 'RACE: You vs. 7 rivals. Avoid 3 pursuing police, 15 traffic cars, and two-car roadblocks cycling center, left, and right. Finish in the top 3 over 11 km.'
         },
         {
           id: 'sunset_sprint',
           title: 'Sunset Sprint',
           mode: 'sprint',
-          distance: 4600,
+          distance: 15000,
           reward: 32000,
           repReward: 650,
           heatLevel: 2,
-          rivalSpeed: 236,
-          summary: 'High-speed point-to-point run at dusk with heavy traffic, tight passes, and police patrols.'
+          racerSpeedOffsets: [18, 15, 12, 9, 6, 3, 0],
+          summary: 'RACE: You vs. 7 rivals. Avoid 3 pursuing police, 15 traffic cars, and two-car roadblocks cycling center, left, and right. Finish in the top 3 over 15 km.'
         }
       ];
+      const PODIUM_EVENT_IDS = new Set(['cost_to_state', 'sunset_sprint']);
+      const MAX_RACER_SPEED_KMH = 300;
+      const TRAFFIC_LOOKAHEAD_METERS = 1000;
+      const TRAFFIC_SPAWN_DISTANCE = TRAFFIC_LOOKAHEAD_METERS - 100;
 
       const UPGRADE_COSTS = [0, 8500, 16500, 28000];
       const ENGINE_BUILDS = {
@@ -374,7 +378,7 @@
       // =========================================================================
       const webglContainer = document.getElementById('webglContainer');
       const scene = new THREE.Scene();
-      scene.fog = new THREE.FogExp2(0x1b1124, 0.0032);
+      scene.fog = new THREE.FogExp2(0x1b1124, 0.001);
 
       const camera = new THREE.PerspectiveCamera(
         60,
@@ -385,13 +389,16 @@
       camera.position.set(0, 2.9, 6.6);
       camera.lookAt(0, 1.0, -16);
 
+      const lowPowerDevice = window.matchMedia('(pointer: coarse)').matches ||
+        (navigator.hardwareConcurrency || 8) <= 4;
+      const maxPixelRatio = lowPowerDevice ? 1 : 1.5;
       const renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: !lowPowerDevice,
         powerPreference: 'high-performance'
       });
       renderer.setSize(window.innerWidth, window.innerHeight);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.shadowMap.enabled = true;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
+      renderer.shadowMap.enabled = !lowPowerDevice;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.24;
@@ -728,7 +735,8 @@
           bodyKit = 'stock',
           aeroStyle = hasSpoiler ? 'street' : 'stock',
           decals = 'none',
-          rideHeight = 0
+          rideHeight = 0,
+          highDetail = false
         } = options;
 
         const root = new THREE.Group();
@@ -741,12 +749,12 @@
 
         const bodyMat = new THREE.MeshPhysicalMaterial({
           color: new THREE.Color(color),
-          metalness: 0.65,
-          roughness: 0.22,
+          metalness: highDetail ? 0.72 : 0.65,
+          roughness: highDetail ? 0.18 : 0.22,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.08,
+          clearcoatRoughness: highDetail ? 0.05 : 0.08,
           envMap: sunsetEnvMap || null,
-          envMapIntensity: 1.25,
+          envMapIntensity: highDetail ? 1.45 : 1.25,
           transparent: false,
           depthWrite: true,
           side: THREE.FrontSide
@@ -762,32 +770,46 @@
 
         const glassMat = new THREE.MeshPhysicalMaterial({
           color: 0x090d16,
-          metalness: 0.85,
-          roughness: 0.08,
+          metalness: highDetail ? 0.1 : 0.85,
+          roughness: highDetail ? 0.04 : 0.08,
           clearcoat: 1.0,
+          clearcoatRoughness: highDetail ? 0.03 : 0.08,
+          transmission: highDetail ? 0.42 : 0,
+          transparent: highDetail,
+          opacity: highDetail ? 0.86 : 1,
+          ior: highDetail ? 1.52 : 1.5,
           envMap: sunsetEnvMap || null,
           envMapIntensity: 1.4,
-          transparent: false,
-          depthWrite: true
+          depthWrite: !highDetail
         });
 
-        function buildExtrudedProfile(points, width, bevelSize = 0.08, bevelThick = 0.07) {
+        function buildExtrudedProfile(points, width, bevelSize = 0.08, bevelThick = 0.07, smooth = false) {
           const shape = new THREE.Shape();
-          shape.moveTo(points[0][0], points[0][1]);
-          for (let i = 1; i < points.length; i++) {
-            const curr = points[i];
-            shape.lineTo(curr[0], curr[1]);
+          if (smooth) {
+            const curve = new THREE.SplineCurve(
+              points.map(([x, y]) => new THREE.Vector2(x, y))
+            );
+            curve.getPoints(40).forEach((point, index) => {
+              if (index === 0) shape.moveTo(point.x, point.y);
+              else shape.lineTo(point.x, point.y);
+            });
+          } else {
+            shape.moveTo(points[0][0], points[0][1]);
+            for (let i = 1; i < points.length; i++) {
+              const curr = points[i];
+              shape.lineTo(curr[0], curr[1]);
+            }
           }
           shape.closePath();
 
           const geo = new THREE.ExtrudeGeometry(shape, {
             depth: width,
             bevelEnabled: true,
-            bevelSegments: 3,
+            bevelSegments: smooth ? 6 : 3,
             steps: 2,
             bevelSize,
             bevelThickness: bevelThick,
-            curveSegments: 8
+            curveSegments: smooth ? 18 : 8
           });
           geo.translate(0, 0, -width * 0.5);
           geo.rotateY(Math.PI * 0.5);
@@ -856,17 +878,93 @@
             cabinWidth = 1.24;
           }
 
+          if (highDetail) {
+            const realisticProfiles = carModel === 'elise'
+              ? {
+                  body: [
+                    [2.08, 0.23], [2.15, 0.43], [1.74, 0.59], [1.02, 0.66],
+                    [0.08, 0.68], [-1.02, 0.73], [-1.80, 0.76], [-2.06, 0.58],
+                    [-2.06, 0.25], [-1.32, 0.19], [0.88, 0.19]
+                  ],
+                  cabin: [[0.88, 0.63], [0.34, 0.92], [-0.42, 0.92], [-1.08, 0.68]],
+                  bodyWidth: 1.56,
+                  cabinWidth: 1.02
+                }
+              : carModel === 'gt2'
+                ? {
+                    body: [
+                      [2.16, 0.23], [2.23, 0.46], [1.78, 0.68], [1.06, 0.76],
+                      [-0.18, 0.79], [-1.25, 0.86], [-1.96, 0.78], [-2.14, 0.52],
+                      [-2.10, 0.23], [-1.20, 0.19], [1.05, 0.19]
+                    ],
+                    cabin: [[1.04, 0.71], [0.32, 1.16], [-0.58, 1.13], [-1.62, 0.79]],
+                    bodyWidth: 1.84,
+                    cabinWidth: 1.24
+                  }
+                : {
+                    body: [
+                      [2.22, 0.23], [2.29, 0.45], [1.84, 0.69], [1.12, 0.77],
+                      [0.18, 0.77], [-0.86, 0.83], [-1.84, 0.87], [-2.16, 0.64],
+                      [-2.12, 0.23], [-1.15, 0.19], [1.10, 0.19]
+                    ],
+                    cabin: [[1.12, 0.71], [0.38, 1.13], [-0.46, 1.10], [-1.52, 0.79]],
+                    bodyWidth: 1.76,
+                    cabinWidth: 1.20
+                  };
+            bodyProfile = realisticProfiles.body;
+            cabinProfile = realisticProfiles.cabin;
+            bodyWidth = realisticProfiles.bodyWidth;
+            cabinWidth = realisticProfiles.cabinWidth;
+          }
+
           bodyWidth += bodyKit === 'widebody' ? 0.20 : bodyKit === 'track' ? 0.32 : 0;
           const lowerBody = new THREE.Mesh(
-            buildExtrudedProfile(bodyProfile, bodyWidth, 0.09, 0.08),
+            buildExtrudedProfile(bodyProfile, bodyWidth, 0.09, 0.08, highDetail),
             bodyMat
           );
           lowerBody.castShadow = true;
           lowerBody.receiveShadow = true;
           root.add(lowerBody);
 
+          if (highDetail) {
+            const interiorGroup = new THREE.Group();
+            const tub = new THREE.Mesh(
+              new THREE.BoxGeometry(cabinWidth * 0.86, 0.26, 1.45),
+              darkTrimMat
+            );
+            tub.position.set(0, 0.68, -0.05);
+            interiorGroup.add(tub);
+            [-0.28, 0.28].forEach(x => {
+              const seatBack = new THREE.Mesh(
+                new THREE.BoxGeometry(0.32, 0.38, 0.09),
+                darkTrimMat
+              );
+              seatBack.position.set(x, 0.86, 0.22);
+              seatBack.rotation.x = -0.22;
+              const headrest = new THREE.Mesh(
+                new THREE.BoxGeometry(0.20, 0.13, 0.08),
+                new THREE.MeshStandardMaterial({ color: 0x080b12, roughness: 0.72 })
+              );
+              headrest.position.set(x, 1.04, 0.28);
+              interiorGroup.add(seatBack, headrest);
+            });
+            const dash = new THREE.Mesh(
+              new THREE.BoxGeometry(cabinWidth * 0.84, 0.16, 0.32),
+              darkTrimMat
+            );
+            dash.position.set(0, 0.78, -0.58);
+            const steeringWheel = new THREE.Mesh(
+              new THREE.TorusGeometry(0.11, 0.018, 10, 20),
+              darkTrimMat
+            );
+            steeringWheel.position.set(-0.28, 0.84, -0.40);
+            steeringWheel.rotation.x = -0.35;
+            interiorGroup.add(dash, steeringWheel);
+            root.add(interiorGroup);
+          }
+
           const glassCanopy = new THREE.Mesh(
-            buildExtrudedProfile(cabinProfile, cabinWidth, 0.06, 0.05),
+            buildExtrudedProfile(cabinProfile, cabinWidth, 0.06, 0.05, highDetail),
             glassMat
           );
           glassCanopy.castShadow = true;
@@ -889,7 +987,7 @@
               })
             : bodyMat;
           const roofCap = new THREE.Mesh(
-            buildExtrudedProfile(roofCapProfile, cabinWidth - 0.04, 0.045, 0.04),
+            buildExtrudedProfile(roofCapProfile, cabinWidth - 0.04, 0.045, 0.04, highDetail),
             roofMat
           );
           roofCap.position.y = 0.015;
@@ -921,6 +1019,52 @@
                 root.add(flare);
               });
             });
+          }
+
+          if (highDetail) {
+            const rivetGeo = new THREE.SphereGeometry(0.014, 8, 8);
+            const rivetMat = new THREE.MeshStandardMaterial({
+              color: 0xcbd5e1,
+              metalness: 0.92,
+              roughness: 0.16
+            });
+            archPositions.forEach(([ax, ay, az]) => {
+              const side = ax < 0 ? -1 : 1;
+              [0.35, 0.95, 1.57, 2.19, 2.79].forEach(angle => {
+                const rivet = new THREE.Mesh(rivetGeo, rivetMat);
+                rivet.position.set(
+                  ax + side * 0.07,
+                  ay + Math.sin(angle) * (archRadius + 0.06),
+                  az - Math.cos(angle) * (archRadius + 0.06)
+                );
+                root.add(rivet);
+              });
+            });
+
+            const seamMat = new THREE.MeshBasicMaterial({ color: 0x05070b });
+            const chromeMat = new THREE.MeshStandardMaterial({
+              color: 0xf1f5f9,
+              metalness: 0.96,
+              roughness: 0.1
+            });
+            const doorSeamGeo = new THREE.BoxGeometry(0.014, 0.36, 0.012);
+            const handleGeo = new THREE.BoxGeometry(0.024, 0.032, 0.15);
+            [-1, 1].forEach(side => {
+              const sideX = side * (bodyWidth * 0.5 + 0.092);
+              const frontSeam = new THREE.Mesh(doorSeamGeo, seamMat);
+              frontSeam.position.set(sideX, 0.52, -0.62);
+              const rearSeam = new THREE.Mesh(doorSeamGeo, seamMat);
+              rearSeam.position.set(sideX, 0.52, 0.48);
+              const handle = new THREE.Mesh(handleGeo, chromeMat);
+              handle.position.set(sideX + side * 0.004, 0.69, 0.32);
+              root.add(frontSeam, rearSeam, handle);
+            });
+            const hoodSeam = new THREE.Mesh(
+              new THREE.BoxGeometry(bodyWidth * 0.68, 0.012, 0.014),
+              seamMat
+            );
+            hoodSeam.position.set(0, carModel === 'elise' ? 0.66 : 0.77, -1.86);
+            root.add(hoodSeam);
           }
 
           // Side Mirrors
@@ -1143,6 +1287,20 @@
         const brakeGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.035, 16);
         brakeGeo.rotateZ(Math.PI / 2);
         const brakeMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.8, roughness: 0.35 });
+        const caliperGeo = highDetail ? new THREE.BoxGeometry(0.055, 0.145, 0.085) : null;
+        const caliperMat = highDetail
+          ? new THREE.MeshPhysicalMaterial({
+              color: carModel === 'gt2' ? 0xeab308 : 0xdc2626,
+              metalness: 0.5,
+              roughness: 0.22,
+              clearcoat: 1
+            })
+          : null;
+        const lugGeo = highDetail ? new THREE.CylinderGeometry(0.009, 0.009, 0.03, 8) : null;
+        if (lugGeo) lugGeo.rotateZ(Math.PI / 2);
+        const lugMat = highDetail
+          ? new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 0.96, roughness: 0.1 })
+          : null;
         const spokeGeo = new THREE.BoxGeometry(
           wheelStyle === 'turbofan' ? 0.055 : 0.045,
           wheelStyle === 'turbofan' ? 0.31 : 0.29,
@@ -1161,6 +1319,22 @@
           const brakeDisk = new THREE.Mesh(brakeGeo, brakeMat);
           brakeDisk.position.x = outside * 0.10;
           wGroup.add(brakeDisk);
+          if (highDetail) {
+            const caliper = new THREE.Mesh(caliperGeo, caliperMat);
+            caliper.position.set(outside * 0.075, 0.07, -0.10);
+            caliper.rotation.x = -0.35;
+            wGroup.add(caliper);
+            for (let lugIndex = 0; lugIndex < 5; lugIndex++) {
+              const angle = (lugIndex / 5) * Math.PI * 2;
+              const lug = new THREE.Mesh(lugGeo, lugMat);
+              lug.position.set(
+                outside * 0.128,
+                Math.sin(angle) * 0.038,
+                Math.cos(angle) * 0.038
+              );
+              wGroup.add(lug);
+            }
+          }
           for (let spokeIndex = 0; spokeIndex < spokeCount; spokeIndex++) {
             const spoke = new THREE.Mesh(spokeGeo, rimMat);
             spoke.position.x = outside * 0.15;
@@ -1230,7 +1404,12 @@
         return root;
       }
 
-      let playerMesh = createCar3D({ color: '#f59e0b', carModel: '370z', hasSpoiler: true });
+      let playerMesh = createCar3D({
+        color: '#f59e0b',
+        carModel: '370z',
+        hasSpoiler: true,
+        highDetail: true
+      });
       scene.add(playerMesh);
 
       const trafficGroup = new THREE.Group();
@@ -1244,10 +1423,37 @@
       const rivalMesh = createCar3D({ color: '#38bdf8', carModel: 'elise', hasSpoiler: true });
       rivalMesh.visible = false;
       scene.add(rivalMesh);
+      const rivalMeshes = [rivalMesh];
+      const extraRivalStyles = [
+        { color: '#ef4444', carModel: 'gt2' },
+        { color: '#84cc16', carModel: '370z' },
+        { color: '#a855f7', carModel: 'elise' },
+        { color: '#eab308', carModel: 'gt2' },
+        { color: '#06b6d4', carModel: '370z' },
+        { color: '#f97316', carModel: 'elise' }
+      ];
+
+      function ensureRivalMeshes(count) {
+        while (rivalMeshes.length < count) {
+          const style = extraRivalStyles[rivalMeshes.length - 1];
+          const mesh = createCar3D({ ...style, hasSpoiler: true });
+          mesh.visible = false;
+          scene.add(mesh);
+          rivalMeshes.push(mesh);
+        }
+        return rivalMeshes.slice(0, count);
+      }
 
       const copMesh = createCar3D({ color: '#0f172a', carModel: '370z', isCop: true, hasSpoiler: false });
       copMesh.visible = false;
       scene.add(copMesh);
+      const backupCopMesh = createCar3D({ color: '#0f172a', carModel: '370z', isCop: true, hasSpoiler: false });
+      backupCopMesh.visible = false;
+      scene.add(backupCopMesh);
+      const thirdCopMesh = createCar3D({ color: '#0f172a', carModel: '370z', isCop: true, hasSpoiler: false });
+      thirdCopMesh.visible = false;
+      scene.add(thirdCopMesh);
+      const copMeshes = [copMesh, backupCopMesh, thirdCopMesh];
 
       // =========================================================================
       // 4. 2D POST-FX OVERLAY CANVAS (SPEED LINES, SUN FLARE, SIREN GLOW)
@@ -1261,7 +1467,7 @@
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
         fxCanvas.width = w;
         fxCanvas.height = h;
       }
@@ -1330,6 +1536,17 @@
         brake: false,
         nitro: false
       };
+      const touchNitroButton = document.getElementById('touchNitro');
+      const touchNitroInput = window.matchMedia('(pointer: coarse)').matches ||
+        (navigator.maxTouchPoints || 0) > 0;
+      let touchNitroLatched = false;
+
+      function setTouchNitroLatched(enabled) {
+        touchNitroLatched = enabled;
+        keys.nitro = enabled;
+        touchNitroButton.classList.toggle('active', enabled);
+        touchNitroButton.setAttribute('aria-pressed', String(enabled));
+      }
 
       window.addEventListener('keydown', e => {
         if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
@@ -1357,22 +1574,34 @@
       });
 
       function bindTouchButton(el, keyName) {
+        let activeTogglePointer = null;
         const activate = e => {
           e.preventDefault();
-          keys[keyName] = true;
-          el.classList.add('active');
+          if (keyName === 'nitro' && touchNitroInput) {
+            if (activeTogglePointer !== null) return;
+            activeTogglePointer = e.pointerId;
+            setTouchNitroLatched(!touchNitroLatched);
+          } else {
+            keys[keyName] = true;
+            el.classList.add('active');
+          }
+          if (el.setPointerCapture && e.pointerId !== undefined) {
+            el.setPointerCapture(e.pointerId);
+          }
         };
         const deactivate = e => {
           e.preventDefault();
+          if (keyName === 'nitro' && touchNitroInput) {
+            if (activeTogglePointer === e.pointerId) activeTogglePointer = null;
+            return;
+          }
           keys[keyName] = false;
           el.classList.remove('active');
         };
-        el.addEventListener('touchstart', activate, { passive: false });
-        el.addEventListener('touchend', deactivate, { passive: false });
-        el.addEventListener('touchcancel', deactivate, { passive: false });
-        el.addEventListener('mousedown', activate);
-        el.addEventListener('mouseup', deactivate);
-        el.addEventListener('mouseleave', deactivate);
+        el.addEventListener('pointerdown', activate);
+        el.addEventListener('pointerup', deactivate);
+        el.addEventListener('pointercancel', deactivate);
+        el.addEventListener('lostpointercapture', deactivate);
       }
 
       bindTouchButton(document.getElementById('touchLeft'), 'left');
@@ -1380,6 +1609,23 @@
       bindTouchButton(document.getElementById('touchGas'), 'gas');
       bindTouchButton(document.getElementById('touchBrake'), 'brake');
       bindTouchButton(document.getElementById('touchNitro'), 'nitro');
+
+      function releaseAllControls() {
+        Object.keys(keys).forEach(key => { keys[key] = false; });
+        touchNitroLatched = false;
+        document.querySelectorAll('.touch-pad-btn.active').forEach(button => {
+          button.classList.remove('active');
+        });
+        touchNitroButton.setAttribute('aria-pressed', 'false');
+      }
+
+      window.addEventListener('blur', releaseAllControls);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          releaseAllControls();
+          if (gameState === 'RACING') pauseRace();
+        }
+      });
 
       // =========================================================================
       // 6. UI SCREENS, CAREER, GARAGE & RACING SIMULATION
@@ -1432,7 +1678,10 @@
         if (activeCarAppearanceKey !== appearanceKey) {
           const prevPos = playerMesh ? playerMesh.position.clone() : new THREE.Vector3(0, 0, 0);
           const prevRot = playerMesh ? playerMesh.rotation.clone() : new THREE.Euler(0, 0, 0);
-          if (playerMesh) scene.remove(playerMesh);
+          if (playerMesh) {
+            scene.remove(playerMesh);
+            disposeCarResources(playerMesh);
+          }
           playerMesh = createCar3D({
             color: colorObj.hex,
             carModel: car.id,
@@ -1441,7 +1690,8 @@
             bodyKit: build.bodyKit,
             aeroStyle: build.aero,
             decals: build.decals,
-            rideHeight: build.rideHeight
+            rideHeight: build.rideHeight,
+            highDetail: true
           });
           playerMesh.position.copy(prevPos);
           playerMesh.rotation.copy(prevRot);
@@ -1459,7 +1709,7 @@
       let garagePreviewKey = null;
       let garagePreviewFailed = false;
 
-      function disposePreviewCar(car) {
+      function disposeCarResources(car) {
         const geometries = new Set();
         const materials = new Set();
         car.traverse(object => {
@@ -1483,11 +1733,11 @@
             garagePreviewCamera.lookAt(0, 0.72, 0);
             garagePreviewRenderer = new THREE.WebGLRenderer({
               canvas: garagePreviewCanvas,
-              antialias: true,
+              antialias: !lowPowerDevice,
               alpha: false,
               powerPreference: 'low-power'
             });
-            garagePreviewRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+            garagePreviewRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
             garagePreviewRenderer.toneMapping = THREE.ACESFilmicToneMapping;
             garagePreviewRenderer.toneMappingExposure = 1.15;
             garagePreviewScene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.45));
@@ -1514,7 +1764,7 @@
           if (garagePreviewKey !== previewKey) {
             if (garagePreviewCar) {
               garagePreviewScene.remove(garagePreviewCar);
-              disposePreviewCar(garagePreviewCar);
+              disposeCarResources(garagePreviewCar);
             }
             garagePreviewCar = createCar3D({
               color: color.hex,
@@ -1524,7 +1774,8 @@
               bodyKit: build.bodyKit,
               aeroStyle: build.aero,
               decals: build.decals,
-              rideHeight: build.rideHeight
+              rideHeight: build.rideHeight,
+              highDetail: true
             });
             garagePreviewCar.position.y = garagePreviewCar.userData.rideHeight;
             garagePreviewCar.rotation.y = -0.55;
@@ -1857,7 +2108,9 @@
         }
       }
 
-      function spawnRoadblock(zPos) {
+      function spawnRoadblock(zPos, sequenceIndex = 0) {
+        const roadblockPositions = [0, -3.6, 3.6];
+        const baseX = roadblockPositions[sequenceIndex % roadblockPositions.length];
         const mesh = new THREE.Group();
         const cars = [-1.8, 1.8].map((x, index) => {
           const cruiser = createCar3D({
@@ -1871,10 +2124,18 @@
           mesh.add(cruiser);
           return cruiser;
         });
-        mesh.position.set(getRoadCurveX(zPos), getRoadElevation(zPos), zPos);
+        mesh.position.set(getRoadCurveX(zPos) + baseX, getRoadElevation(zPos), zPos);
         mesh.rotation.y = getRoadCurveHeading(zPos);
         roadblockGroup.add(mesh);
-        return { mesh, cars, z: zPos };
+        return {
+          mesh,
+          cars,
+          z: zPos,
+          x: baseX,
+          baseX,
+          driftX: 0,
+          nextDriftAt: elapsed + 1 + Math.random() * 1.5
+        };
       }
 
       function spawnTrafficCar(zPos) {
@@ -1906,11 +2167,18 @@
         mesh.rotation.y = getRoadCurveHeading(zPos);
         trafficGroup.add(mesh);
 
+        const minSpeedKmh = isTruck ? 123 : 139;
+        const maxSpeedKmh = isTruck ? 139 : 167;
+        const speedKmh = minSpeedKmh + Math.random() * (maxSpeedKmh - minSpeedKmh);
         return {
           mesh,
           x: TRAFFIC_LANES[laneIdx],
           z: zPos,
-          speedKmh: isTruck ? 123 + Math.random() * 16 : 139 + Math.random() * 28,
+          spawnZ: zPos,
+          speedKmh,
+          targetSpeedKmh: speedKmh,
+          minSpeedKmh,
+          maxSpeedKmh,
           isTruck,
           isSport,
           passedNear: false,
@@ -1922,35 +2190,128 @@
           laneChangeDuration: isTruck ? 5 : isSport ? 2 : 3,
           nextLaneChange: elapsed + 8 + Math.random() * 7,
           signalUntil: 0,
+          steeringAngle: 0,
           hitCooldown: 0,
+          npcHitCooldown: 0,
           collisionTimer: 0,
           collisionRoll: 0
         };
       }
 
+      function vehiclesOverlap(a, b) {
+        const worldXA = getRoadCurveX(a.z) + a.x;
+        const worldXB = getRoadCurveX(b.z) + b.x;
+        return Math.abs(worldXA - worldXB) <
+            a.mesh.userData.halfWidth + b.mesh.userData.halfWidth &&
+          Math.abs(a.z - b.z) <
+            a.mesh.userData.halfLength + b.mesh.userData.halfLength;
+      }
+
+      function resolveNpcCollisions(vehicles) {
+        for (let i = 0; i < vehicles.length; i++) {
+          for (let j = i + 1; j < vehicles.length; j++) {
+            const a = vehicles[i];
+            const b = vehicles[j];
+            if (!vehiclesOverlap(a, b)) continue;
+            const impactA = a.npcHitCooldown <= 0;
+            const impactB = b.npcHitCooldown <= 0;
+            if (!impactA && !impactB) continue;
+
+            if (impactA && Number.isFinite(a.speedKmh)) a.speedKmh = Math.max(55, a.speedKmh * 0.48);
+            if (impactB && Number.isFinite(b.speedKmh)) b.speedKmh = Math.max(55, b.speedKmh * 0.48);
+            [a, b].forEach((vehicle, index) => {
+              if (vehicle === a ? impactA : impactB) {
+                vehicle.npcHitCooldown = 1.35;
+                vehicle.collisionTimer = 0.55;
+                vehicle.collisionRoll = index === 0 ? -1 : 1;
+              }
+            });
+          }
+        }
+      }
+
       function separateTrafficCars(traffic) {
-        for (let pass = 0; pass < traffic.length; pass++) {
-          for (let i = 0; i < traffic.length; i++) {
-            for (let j = i + 1; j < traffic.length; j++) {
-              const a = traffic[i];
-              const b = traffic[j];
-              const halfWidthA = a.mesh.userData.halfWidth;
-              const halfWidthB = b.mesh.userData.halfWidth;
-              const worldXA = getRoadCurveX(a.z) + a.x;
-              const worldXB = getRoadCurveX(b.z) + b.x;
-              if (Math.abs(worldXA - worldXB) >= halfWidthA + halfWidthB) continue;
+        for (let pass = 0; pass < 2; pass++) {
+          const ordered = traffic.slice().sort((a, b) => a.z - b.z);
+          for (let i = 0; i < ordered.length; i++) {
+            for (let j = i + 1; j < ordered.length; j++) {
+              const leading = ordered[i];
+              const trailing = ordered[j];
+              const minGap =
+                leading.mesh.userData.halfLength +
+                trailing.mesh.userData.halfLength +
+                0.5;
+              if (trailing.z - leading.z >= minGap) continue;
 
-              const halfLengthA = a.mesh.userData.halfLength;
-              const halfLengthB = b.mesh.userData.halfLength;
-              const minGap = halfLengthA + halfLengthB + 0.25;
-              if (Math.abs(a.z - b.z) >= minGap) continue;
-
-              const leading = a.z < b.z ? a : b;
-              const trailing = a.z < b.z ? b : a;
+              const leadingWorldX = getRoadCurveX(leading.z) + leading.x;
+              const trailingWorldX = getRoadCurveX(trailing.z) + trailing.x;
+              if (Math.abs(leadingWorldX - trailingWorldX) >=
+                  leading.mesh.userData.halfWidth + trailing.mesh.userData.halfWidth) continue;
               trailing.z = leading.z + minGap;
             }
           }
         }
+      }
+
+      function findClearNpcSpawnZ(mesh, x, zPos, vehicles, excludedVehicle) {
+        let candidateZ = zPos;
+        const maxAttempts = vehicles.length * 3 + 5;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          const worldX = getRoadCurveX(candidateZ) + x;
+          const isOccupied = vehicles.some(vehicle =>
+            vehicle !== excludedVehicle &&
+            Math.abs(candidateZ - vehicle.z) <
+              mesh.userData.halfLength + vehicle.mesh.userData.halfLength + 2 &&
+            Math.abs(worldX - (getRoadCurveX(vehicle.z) + vehicle.x)) <
+              mesh.userData.halfWidth + vehicle.mesh.userData.halfWidth + 0.5
+          );
+          if (!isOccupied) return candidateZ;
+          candidateZ -= 12;
+        }
+        throw new Error('Unable to find a clear NPC spawn position.');
+      }
+
+      function recycleTrafficCar(trafficCar, vehicles) {
+        const laneIdx = Math.floor(Math.random() * TRAFFIC_LANES.length);
+        trafficCar.x = TRAFFIC_LANES[laneIdx];
+        trafficCar.z = findClearNpcSpawnZ(
+          trafficCar.mesh,
+          trafficCar.x,
+          trafficCar.spawnZ,
+          vehicles,
+          trafficCar
+        );
+        trafficCar.speedKmh =
+          trafficCar.minSpeedKmh +
+          Math.random() * (trafficCar.maxSpeedKmh - trafficCar.minSpeedKmh);
+        trafficCar.targetSpeedKmh = trafficCar.speedKmh;
+        trafficCar.laneIdx = laneIdx;
+        trafficCar.targetLane = laneIdx;
+        trafficCar.laneChangeState = 'idle';
+        trafficCar.laneChangeStartedAt = 0;
+        trafficCar.laneChangeStartX = trafficCar.x;
+        trafficCar.nextLaneChange = elapsed + 8 + Math.random() * 7;
+        trafficCar.signalUntil = 0;
+        trafficCar.steeringAngle = 0;
+        trafficCar.passedNear = false;
+        trafficCar.hitCooldown = 0;
+        trafficCar.npcHitCooldown = 0;
+        trafficCar.collisionTimer = 0;
+        trafficCar.collisionRoll = 0;
+        trafficCar.mesh.userData.turnSignals.left.forEach(light => { light.visible = false; });
+        trafficCar.mesh.userData.turnSignals.right.forEach(light => { light.visible = false; });
+        trafficCar.mesh.position.set(
+          getRoadCurveX(trafficCar.z) + trafficCar.x,
+          getRoadElevation(trafficCar.z),
+          trafficCar.z
+        );
+        trafficCar.mesh.rotation.set(0, getRoadCurveHeading(trafficCar.z), 0);
+      }
+
+      function getNpcSteeringAngle(deltaX, dt, speedKmh) {
+        const lateralSpeed = deltaX / Math.max(dt, 0.001);
+        const forwardSpeed = Math.max(8, speedKmh / 3.6);
+        return Math.max(-0.25, Math.min(0.25, -Math.atan2(lateralSpeed, forwardSpeed)));
       }
 
       function separatePlayerContact(x, z, halfWidth, halfLength) {
@@ -1969,8 +2330,11 @@
       }
 
       function getTrafficAvoidanceX(preferredX, z, traffic, roadblocks = [], vehicleHalfWidth = 1) {
-        const roadblockAhead = roadblocks.some(block => z >= block.z && z - block.z < 250);
-        const isBlockedByRoadblock = x => roadblockAhead && Math.abs(x) < 4.15 + vehicleHalfWidth;
+        const isBlockedByRoadblock = x => roadblocks.some(block =>
+          z >= block.z &&
+          z - block.z < 250 &&
+          Math.abs(x - block.x) < 4.15 + vehicleHalfWidth
+        );
         const roadblockSafeLanes = TRAFFIC_LANES.filter(lane => !isBlockedByRoadblock(lane));
         const isBlockedByTraffic = x => traffic.some(car =>
           Math.abs(car.z - z) < 9 &&
@@ -1996,24 +2360,85 @@
       }
 
       function startRace(ev) {
+        releaseAllControls();
         syncPlayerCarAppearance();
         clearTrafficMeshes();
         clearRoadblocks();
         const stats = getCarStats(saveState.selectedCarIndex);
 
         const traffic = [];
-        for (let i = 0; i < 9; i++) {
-          traffic.push(spawnTrafficCar(-48 - i * 34));
+        const hasPodiumField = PODIUM_EVENT_IDS.has(ev.id);
+        const copCount = hasPodiumField ? 3 : ev.mode === 'pursuit' ? 2 : ev.mode === 'sprint' ? 1 : 0;
+        const racerSpecs = ev.racerSpeedOffsets
+          ? ev.racerSpeedOffsets.map(offset =>
+            Math.min(MAX_RACER_SPEED_KMH, stats.topSpeed + offset)
+          )
+          : ev.racerSpeeds || [];
+        const trafficCount = hasPodiumField ? 15 : lowPowerDevice ? 6 : 9;
+        const trafficSpawnStartZ = -48;
+        const trafficSpawnSpacing = trafficCount > 1
+          ? (TRAFFIC_SPAWN_DISTANCE - Math.abs(trafficSpawnStartZ)) / (trafficCount - 1)
+          : TRAFFIC_SPAWN_DISTANCE;
+        for (let i = 0; i < trafficCount; i++) {
+          const zPos = trafficSpawnStartZ - i * trafficSpawnSpacing;
+          traffic.push(spawnTrafficCar(zPos));
         }
-        const roadblocks = ev.heatLevel >= 3 ? [spawnRoadblock(-125)] : [];
+        const roadblocks = hasPodiumField
+          ? [spawnRoadblock(-145, 0)]
+          : ev.heatLevel >= 3 ? [spawnRoadblock(-125)] : [];
 
-        const hasRival = ev.mode === 'battle' || ev.mode === 'sprint';
-        rivalMesh.visible = hasRival;
-        rivalMesh.position.set(getRoadCurveX(-26) - 2.2, 0, -26);
+        rivalMeshes.forEach(mesh => { mesh.visible = false; });
+        const activeRivalMeshes = ensureRivalMeshes(racerSpecs.length);
+        const racerStartingGaps = racerSpecs.length > 3
+          ? [22, 42, 62, -18, -38, -58, -78]
+          : racerSpecs.length > 1 ? [22, 44, -18] : [18];
+        const racers = racerSpecs.map((targetSpeedKmh, index) => {
+          const mesh = activeRivalMeshes[index];
+          const gap = racerStartingGaps[index] || 18 + index * 20;
+          const x = [-2.2, 2.2, 0][index % 3];
+          const boundedTargetSpeedKmh = Math.min(targetSpeedKmh, MAX_RACER_SPEED_KMH);
+          mesh.visible = true;
+          mesh.position.set(getRoadCurveX(-gap) + x, getRoadElevation(-gap), -gap);
+          return {
+            mesh,
+            x,
+            z: -gap,
+            gap,
+            speedKmh: hasPodiumField ? 0 : boundedTargetSpeedKmh,
+            targetSpeedKmh: boundedTargetSpeedKmh,
+            accelerationKmhPerSec: hasPodiumField ? 50 + (index % 3) * 2 : 0,
+            steeringAngle: 0,
+            npcHitCooldown: 0,
+            collisionTimer: 0,
+            collisionRoll: 0,
+            isTruck: false
+          };
+        });
 
-        const hasCop = ev.mode === 'pursuit' || ev.mode === 'sprint';
-        copMesh.visible = hasCop;
-        copMesh.position.set(getRoadCurveX(-34) + 2.4, 0, -34);
+        copMeshes.forEach(mesh => { mesh.visible = false; });
+        const cops = copMeshes.slice(0, copCount).map((mesh, index) => {
+          const distance = 145 + index * 40;
+          const x = [2.4, -2.4, 0][index];
+          mesh.visible = true;
+          mesh.position.set(
+            getRoadCurveX(distance) + x,
+            getRoadElevation(distance),
+            distance
+          );
+          return {
+            mesh,
+            x,
+            z: distance,
+            distance,
+            speedKmh: 0,
+            targetSpeedKmh: 0,
+            steeringAngle: 0,
+            npcHitCooldown: 0,
+            collisionTimer: 0,
+            collisionRoll: 0,
+            isTruck: false
+          };
+        });
 
         race = {
           event: ev,
@@ -2028,10 +2453,9 @@
           nitro: stats.nitroCapacity,
           hull: stats.maxHull,
           distance: 0,
-          rivalDist: 18,
-          rivalX: -2.2,
-          copDist: 28,
-          copX: 2.4,
+          racers,
+          finishPosition: null,
+          cops,
           takedowns: 0,
           nearMisses: 0,
           bonusCash: 0,
@@ -2040,7 +2464,8 @@
           lastBonusText: '',
           traffic,
           roadblocks,
-          nextRoadblockDistance: ev.heatLevel >= 3 ? 800 : Infinity
+          roadblockIndex: hasPodiumField ? 1 : 0,
+          nextRoadblockDistance: hasPodiumField ? 800 : ev.heatLevel >= 3 ? 800 : Infinity
         };
 
         document.getElementById('raceEventName').textContent = ev.title.toUpperCase();
@@ -2056,6 +2481,17 @@
         document.getElementById('bonusToast').textContent = race.lastBonusText;
       }
 
+      function getPlayerRacePosition() {
+        return 1 + race.racers.filter(racer => racer.gap > 0).length;
+      }
+
+      function getPositionLabel(position) {
+        if (position === 1) return '1ST';
+        if (position === 2) return '2ND';
+        if (position === 3) return '3RD';
+        return `${position}TH`;
+      }
+
       function pauseRace() {
         if (gameState !== 'RACING') return;
         synthAudio.updateEngine(false, 0, false, 0.016);
@@ -2069,7 +2505,9 @@
 
       function finishRace(won, reasonText) {
         if (!race) return;
+        releaseAllControls();
         const ev = race.event;
+        race.finishPosition = race.finishPosition || getPlayerRacePosition();
         synthAudio.updateEngine(false, 0, false, 0.016);
 
         const earnedCash = won ? ev.reward + race.bonusCash : Math.floor(race.bonusCash * 0.5);
@@ -2097,11 +2535,12 @@
         document.getElementById('resultBreakdown').innerHTML = `
           <div class="flex justify-between"><span class="text-slate-400">Cash Earned</span><span class="font-extrabold text-emerald-400">+$${earnedCash.toLocaleString()}</span></div>
           <div class="flex justify-between"><span class="text-slate-400">Reputation</span><span class="font-extrabold text-amber-300">+${earnedRep} REP</span></div>
+          ${race.racers.length > 1 ? `<div class="flex justify-between"><span class="text-slate-400">Finish Position</span><span class="font-bold text-slate-200">${getPositionLabel(race.finishPosition)} / ${race.racers.length + 1}</span></div>` : ''}
           <div class="flex justify-between"><span class="text-slate-400">Near Misses / Takedowns</span><span class="font-bold text-slate-200">${race.nearMisses} / ${race.takedowns}</span></div>
         `;
 
-        rivalMesh.visible = false;
-        copMesh.visible = false;
+        rivalMeshes.forEach(mesh => { mesh.visible = false; });
+        copMeshes.forEach(mesh => { mesh.visible = false; });
         clearTrafficMeshes();
         clearRoadblocks();
         setScreen('RESULT');
@@ -2111,7 +2550,7 @@
         if (!race) return;
         const st = race.stats;
         const steerInput = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-        const wantNitro = keys.nitro && keys.gas && !keys.brake && race.nitro > 4;
+        const wantNitro = keys.nitro && keys.gas && !keys.brake && race.nitro > 0;
         const brakeHeld = keys.brake;
 
         // Throttle builds speed gradually, while coasting and braking both reduce it.
@@ -2131,6 +2570,9 @@
           race.nitro = Math.max(0, race.nitro - 28 * dt);
         } else {
           race.nitro = Math.min(st.nitroCapacity, race.nitro + st.nitroRecharge * dt);
+        }
+        if (touchNitroLatched && race.nitro <= 0) {
+          setTouchNitroLatched(false);
         }
 
         if (brakeHeld && !race.wasBraking) {
@@ -2200,10 +2642,14 @@
         // Update Traffic
         for (let i = 0; i < race.traffic.length; i++) {
           const t = race.traffic[i];
+          const previousX = t.x;
+          t.speedKmh += (t.targetSpeedKmh - t.speedKmh) * Math.min(1, dt * 0.7);
           const relSpeedMps = (race.speedKmh - t.speedKmh) / 3.6;
           t.z += relSpeedMps * dt;
 
           const nearbyTraffic = race.traffic.filter(other => other !== t);
+          race.cops.forEach(cop => nearbyTraffic.push(cop));
+          race.racers.forEach(racer => nearbyTraffic.push(racer));
           if (t.laneChangeState === 'idle' && elapsed >= t.nextLaneChange) {
             t.nextLaneChange = elapsed + 9 + Math.random() * 8;
             if (Math.abs(t.z) > 28) {
@@ -2274,6 +2720,7 @@
           } else if (t.laneChangeState === 'idle') {
             t.x = TRAFFIC_LANES[t.laneIdx];
           }
+          t.steeringAngle = getNpcSteeringAngle(t.x - previousX, dt, t.speedKmh);
 
           const signalActive =
             (t.laneChangeState === 'signaling' || t.laneChangeState === 'changing') &&
@@ -2285,21 +2732,25 @@
             light.visible = signalActive && t.targetLane > t.laneIdx;
           });
           t.hitCooldown = Math.max(0, t.hitCooldown - dt);
+          t.npcHitCooldown = Math.max(0, t.npcHitCooldown - dt);
           if (t.collisionTimer > 0) {
             t.collisionTimer = Math.max(0, t.collisionTimer - dt);
             t.mesh.rotation.z = t.collisionRoll * Math.sin((1 - t.collisionTimer / 0.55) * Math.PI) * 0.12;
           } else {
-            t.mesh.rotation.z = 0;
+            t.mesh.rotation.z = -t.steeringAngle * 0.2;
           }
-          t.mesh.userData.wheels.forEach(w => { w.rotation.x -= dz * 0.7; });
+          t.mesh.userData.wheels.forEach(w => {
+            w.rotation.x -= (t.speedKmh / 3.6) * dt * 0.7;
+          });
         }
 
+        resolveNpcCollisions(race.traffic);
         separateTrafficCars(race.traffic);
         for (let i = 0; i < race.traffic.length; i++) {
           const t = race.traffic[i];
           const trafficWorldX = getRoadCurveX(t.z) + t.x;
           t.mesh.position.set(trafficWorldX, getRoadElevation(t.z), t.z);
-          t.mesh.rotation.y = getRoadCurveHeading(t.z);
+          t.mesh.rotation.y = getRoadCurveHeading(t.z) + t.steeringAngle;
           const dx = Math.abs(getRoadCurveX(0) + race.playerX - trafficWorldX);
           const contact = separatePlayerContact(
             t.x,
@@ -2346,26 +2797,35 @@
             synthAudio.nearMiss();
           }
 
-          if (t.z > 24 || t.z < -230) {
-            const replacement = spawnTrafficCar(-165 - Math.random() * 95);
-            trafficGroup.remove(t.mesh);
-            race.traffic[i] = replacement;
+          if (t.z > 24 || t.z < -TRAFFIC_LOOKAHEAD_METERS) {
+            recycleTrafficCar(
+              t,
+              race.traffic.concat(race.cops, race.racers)
+            );
           }
         }
         separateTrafficCars(race.traffic);
         race.traffic.forEach(t => {
           t.mesh.position.set(getRoadCurveX(t.z) + t.x, getRoadElevation(t.z), t.z);
-          t.mesh.rotation.y = getRoadCurveHeading(t.z);
+          t.mesh.rotation.y = getRoadCurveHeading(t.z) + t.steeringAngle;
         });
 
-        if (race.event.heatLevel >= 3 && race.distance >= race.nextRoadblockDistance && race.roadblocks.length === 0) {
-          race.roadblocks.push(spawnRoadblock(-145));
+        if (PODIUM_EVENT_IDS.has(race.event.id) &&
+            race.distance >= race.nextRoadblockDistance &&
+            race.roadblocks.length === 0) {
+          race.roadblocks.push(spawnRoadblock(-145, race.roadblockIndex));
+          race.roadblockIndex += 1;
           race.nextRoadblockDistance = Infinity;
         }
         for (let i = race.roadblocks.length - 1; i >= 0; i--) {
           const block = race.roadblocks[i];
+          if (elapsed >= block.nextDriftAt) {
+            block.driftX = (Math.random() * 2 - 1) * 0.8;
+            block.nextDriftAt = elapsed + 1 + Math.random() * 1.5;
+          }
+          block.x += (block.baseX + block.driftX - block.x) * Math.min(1, dt * 1.2);
           block.z += speedMps * dt;
-          block.mesh.position.x = getRoadCurveX(block.z);
+          block.mesh.position.x = getRoadCurveX(block.z) + block.x;
           block.mesh.position.z = block.z;
           block.mesh.position.y = getRoadElevation(block.z);
           block.mesh.rotation.y = getRoadCurveHeading(block.z);
@@ -2379,8 +2839,9 @@
 
           const playerWorldX = getRoadCurveX(0) + race.playerX;
           const hitRoadblock = Math.abs(block.z) < 3.2 &&
-            [-1.8, 1.8].some(x =>
-              Math.abs(playerWorldX - (getRoadCurveX(block.z) + x)) < 2.3
+            block.cars.some(car =>
+              Math.abs(playerWorldX -
+                (getRoadCurveX(block.z) + block.x + car.position.x)) < 2.3
             );
           if (hitRoadblock) {
             race.hull -= 28;
@@ -2396,108 +2857,186 @@
           }
         }
 
-        // Update Rival Car (Highway Battle & Sunset Sprint)
-        if (rivalMesh.visible) {
-          const rivalMps = race.event.rivalSpeed / 3.6;
-          race.rivalDist += (rivalMps - speedMps) * dt;
-          const clampedZ = Math.max(-75, Math.min(22, -race.rivalDist));
-          const preferredRivalX = Math.sin(elapsed * 0.16 + race.distance * 0.003) * 3.2;
-          const rivalObstacles = race.traffic.slice();
-          if (copMesh.visible) {
-            rivalObstacles.push({ x: race.copX, z: copMesh.position.z, isTruck: false });
-          }
-          const rivalTargetX = getTrafficAvoidanceX(
-            preferredRivalX,
-            clampedZ,
-            rivalObstacles,
-            race.roadblocks
+        // Update the rival field. A positive gap means the racer is ahead.
+        race.racers.forEach((racer, index) => {
+          racer.speedKmh = Math.min(
+            racer.targetSpeedKmh,
+            racer.speedKmh + racer.accelerationKmhPerSec * dt
           );
-          race.rivalX += (rivalTargetX - race.rivalX) * Math.min(1, dt * 2.2);
-          rivalMesh.position.set(getRoadCurveX(clampedZ) + race.rivalX, getRoadElevation(clampedZ), clampedZ);
-          rivalMesh.rotation.y = getRoadCurveHeading(clampedZ);
-          rivalMesh.userData.wheels.forEach(w => { w.rotation.x -= dz * 0.9; });
-          const rivalContact = separatePlayerContact(
-            race.rivalX,
-            clampedZ,
-            rivalMesh.userData.halfWidth,
-            rivalMesh.userData.halfLength
+          racer.gap += (racer.speedKmh - race.speedKmh) / 3.6 * dt;
+          racer.z = -racer.gap;
+          racer.npcHitCooldown = Math.max(0, racer.npcHitCooldown - dt);
+          racer.playerHitCooldown = Math.max(0, (racer.playerHitCooldown || 0) - dt);
+          racer.collisionTimer = Math.max(0, racer.collisionTimer - dt);
+
+          const preferredX = Math.sin(elapsed * 0.16 + index * 2.1 + race.distance * 0.003) * 3.1;
+          const obstacles = race.traffic.concat(race.cops, race.racers.filter(other => other !== racer));
+          const targetX = getTrafficAvoidanceX(preferredX, racer.z, obstacles, race.roadblocks);
+          const previousX = racer.x;
+          racer.x += (targetX - racer.x) * Math.min(1, dt * 2.2);
+          racer.steeringAngle = getNpcSteeringAngle(racer.x - previousX, dt, racer.speedKmh);
+          racer.mesh.visible = Math.abs(racer.z) <= TRAFFIC_LOOKAHEAD_METERS;
+          racer.mesh.position.set(
+            getRoadCurveX(racer.z) + racer.x,
+            getRoadElevation(racer.z),
+            racer.z
           );
-          if (rivalContact) {
-            race.rivalX = rivalContact.x;
-            race.rivalDist = -rivalContact.z;
-            rivalMesh.position.set(
-              getRoadCurveX(rivalContact.z) + race.rivalX,
-              getRoadElevation(rivalContact.z),
-              rivalContact.z
+          racer.mesh.rotation.y = getRoadCurveHeading(racer.z) + racer.steeringAngle;
+          racer.mesh.rotation.z = racer.collisionTimer > 0
+            ? racer.collisionRoll * Math.sin((1 - racer.collisionTimer / 0.55) * Math.PI) * 0.12
+            : -racer.steeringAngle * 0.2;
+          racer.mesh.userData.wheels.forEach(w => {
+            w.rotation.x -= (racer.speedKmh / 3.6) * dt * 0.9;
+          });
+
+          const contact = separatePlayerContact(
+            racer.x,
+            racer.z,
+            racer.mesh.userData.halfWidth,
+            racer.mesh.userData.halfLength
+          );
+          if (contact) {
+            racer.x = contact.x;
+            racer.z = contact.z;
+            racer.gap = -contact.z;
+            if (racer.playerHitCooldown <= 0) {
+              race.hull -= 12;
+              race.speedKmh *= 0.84;
+              racer.speedKmh = Math.max(55, racer.speedKmh * 0.7);
+              racer.playerHitCooldown = 1.4;
+              racer.collisionTimer = 0.55;
+              racer.collisionRoll = race.playerX <= racer.x ? -1 : 1;
+              race.shake = 0.48;
+              synthAudio.crash();
+            }
+            racer.mesh.position.set(
+              getRoadCurveX(racer.z) + racer.x,
+              getRoadElevation(racer.z),
+              racer.z
             );
-            race.hull -= 12;
-            race.speedKmh *= 0.84;
-            race.shake = 0.48;
-            synthAudio.crash();
           }
-        }
+        });
 
-        // Update Tri-City PD Interceptor (Cost to State & Sunset Sprint)
-        let sirenActive = false;
-        if (copMesh.visible) {
-          sirenActive = true;
-          const copTargetSpeed = race.speedKmh * (0.94 + race.event.heatLevel * 0.035);
-          const copMps = copTargetSpeed / 3.6;
-          race.copDist += (copMps - speedMps) * dt;
-          const copZ = Math.max(-68, Math.min(18, -race.copDist));
-          const copObstacles = race.traffic.slice();
-          if (rivalMesh.visible) {
-            copObstacles.push({ x: race.rivalX, z: rivalMesh.position.z, isTruck: false });
-          }
-          const copTargetX = getTrafficAvoidanceX(
-            race.playerX,
-            copZ,
-            copObstacles,
-            race.roadblocks
+        // Update the pursuit pack. Positive Z is behind the player and negative Z is ahead.
+        const sirenActive = race.cops.length > 0;
+        race.cops.forEach((cop, index) => {
+          cop.targetSpeedKmh = Math.max(
+            180 + race.event.heatLevel * 2,
+            race.speedKmh * 0.94 + 7 + race.event.heatLevel * 2
           );
-          race.copX += (copTargetX - race.copX) * Math.min(1, dt * 2.4);
-          copMesh.position.set(getRoadCurveX(copZ) + race.copX, getRoadElevation(copZ), copZ);
-          copMesh.rotation.y = getRoadCurveHeading(copZ);
-          copMesh.userData.wheels.forEach(w => { w.rotation.x -= dz * 0.9; });
+          cop.speedKmh +=
+            (cop.targetSpeedKmh - cop.speedKmh) * Math.min(1, dt * 0.8);
+          const copMps = cop.speedKmh / 3.6;
+          cop.distance += (race.speedKmh - cop.speedKmh) / 3.6 * dt;
+          cop.distance = Math.max(-80, Math.min(210, cop.distance));
+          cop.z = cop.distance;
+          cop.npcHitCooldown = Math.max(0, cop.npcHitCooldown - dt);
+          cop.playerHitCooldown = Math.max(0, (cop.playerHitCooldown || 0) - dt);
+          cop.collisionTimer = Math.max(0, cop.collisionTimer - dt);
 
-          if (copMesh.userData.redBeacon && copMesh.userData.blueBeacon) {
-            const flash = Math.sin(elapsed * 22) > 0;
-            copMesh.userData.redBeacon.visible = flash;
-            copMesh.userData.blueBeacon.visible = !flash;
+          const copObstacles = race.traffic.slice();
+          race.cops.forEach(other => {
+            if (other !== cop) copObstacles.push(other);
+          });
+          race.racers.forEach(racer => copObstacles.push(racer));
+          const civilianToRam = race.traffic
+            .filter(trafficCar => cop.z > trafficCar.z && cop.z - trafficCar.z < 42)
+            .sort((a, b) => (cop.z - a.z) - (cop.z - b.z))[0];
+          const patrolTargetX = Math.max(
+            -5.4,
+            Math.min(5.4, race.playerX + Math.sin(elapsed * 1.4 + index * 2.2) * 2.6)
+          );
+          const copTargetX = civilianToRam
+            ? civilianToRam.x
+            : getTrafficAvoidanceX(
+              patrolTargetX,
+              cop.z,
+              copObstacles,
+              race.roadblocks,
+              cop.mesh.userData.halfWidth
+            );
+          const previousCopX = cop.x;
+          cop.x += (copTargetX - cop.x) * Math.min(1, dt * 2.4);
+          cop.steeringAngle = getNpcSteeringAngle(cop.x - previousCopX, dt, cop.speedKmh);
+          cop.mesh.position.set(
+            getRoadCurveX(cop.z) + cop.x,
+            getRoadElevation(cop.z),
+            cop.z
+          );
+          cop.mesh.rotation.y = getRoadCurveHeading(cop.z) + cop.steeringAngle;
+          cop.mesh.rotation.z = cop.collisionTimer > 0
+            ? cop.collisionRoll * Math.sin((1 - cop.collisionTimer / 0.55) * Math.PI) * 0.12
+            : -cop.steeringAngle * 0.2;
+          cop.mesh.userData.wheels.forEach(w => { w.rotation.x -= copMps * dt * 0.9; });
+
+          if (cop.mesh.userData.redBeacon && cop.mesh.userData.blueBeacon) {
+            const flash = Math.sin(elapsed * 22 + index) > 0;
+            cop.mesh.userData.redBeacon.visible = flash;
+            cop.mesh.userData.blueBeacon.visible = !flash;
           }
 
           const copContact = separatePlayerContact(
-            race.copX,
-            copZ,
-            copMesh.userData.halfWidth,
-            copMesh.userData.halfLength
+            cop.x,
+            cop.z,
+            cop.mesh.userData.halfWidth,
+            cop.mesh.userData.halfLength
           );
           if (copContact) {
-            if (wantNitro || race.speedKmh > copTargetSpeed + 18) {
-              race.takedowns += 1;
-              race.copDist = 42;
-              race.shake = 0.45;
-              synthAudio.takedown();
-              triggerBonus('COP TAKEDOWN', 1200);
-              copMesh.position.set(
-                getRoadCurveX(-race.copDist) + race.copX,
-                getRoadElevation(-race.copDist),
-                -race.copDist
-              );
+            if (cop.playerHitCooldown <= 0) {
+              if (wantNitro || race.speedKmh > cop.targetSpeedKmh + 18) {
+                race.takedowns += 1;
+                cop.distance = 180 + index * 40;
+                cop.speedKmh = Math.max(55, cop.speedKmh * 0.55);
+                race.shake = 0.45;
+                synthAudio.takedown();
+                triggerBonus('COP TAKEDOWN', 1200);
+              } else {
+                race.hull -= 8;
+                race.speedKmh *= 0.88;
+                cop.speedKmh = Math.max(55, cop.speedKmh * 0.7);
+                race.shake = 0.45;
+                synthAudio.crash();
+                cop.distance = 115 + index * 30;
+              }
+              cop.z = cop.distance;
+              cop.playerHitCooldown = 1.2;
             } else {
-              race.hull -= 14;
-              race.speedKmh *= 0.82;
-              race.shake = 0.45;
-              synthAudio.crash();
-              race.copDist = Math.max(12, race.copDist + 8);
-              copMesh.position.set(
-                getRoadCurveX(-race.copDist) + race.copX,
-                getRoadElevation(-race.copDist),
-                -race.copDist
-              );
+              cop.x = copContact.x;
+              cop.z = copContact.z;
+              cop.distance = copContact.z;
             }
           }
-        }
+        });
+
+        const npcVehicles = race.traffic.concat(race.cops, race.racers);
+        resolveNpcCollisions(npcVehicles);
+        separateTrafficCars(npcVehicles);
+        race.traffic.forEach(trafficCar => {
+          trafficCar.mesh.position.set(
+            getRoadCurveX(trafficCar.z) + trafficCar.x,
+            getRoadElevation(trafficCar.z),
+            trafficCar.z
+          );
+          trafficCar.mesh.rotation.y = getRoadCurveHeading(trafficCar.z) + trafficCar.steeringAngle;
+        });
+        race.cops.forEach(cop => {
+          cop.distance = cop.z;
+          cop.mesh.position.set(
+            getRoadCurveX(cop.z) + cop.x,
+            getRoadElevation(cop.z),
+            cop.z
+          );
+          cop.mesh.rotation.y = getRoadCurveHeading(cop.z) + cop.steeringAngle;
+        });
+        race.racers.forEach(racer => {
+          racer.gap = -racer.z;
+          racer.mesh.position.set(
+            getRoadCurveX(racer.z) + racer.x,
+            getRoadElevation(racer.z),
+            racer.z
+          );
+          racer.mesh.rotation.y = getRoadCurveHeading(racer.z) + racer.steeringAngle;
+        });
 
         // Chase camera with dynamic FOV & screen shake
         const speedRatio = Math.min(1.35, race.speedKmh / st.topSpeed);
@@ -2532,11 +3071,16 @@
         document.getElementById('raceProgressValue').textContent = `${pctDist}%`;
 
         const secEl = document.getElementById('raceSecondaryStat');
-        if (race.event.mode === 'pursuit') {
-          secEl.textContent = `TAKEDOWNS: ${race.takedowns} · BONUS: $${race.bonusCash}`;
+        if (race.racers.length > 1) {
+          secEl.textContent =
+            `POSITION ${getPositionLabel(getPlayerRacePosition())} / ${race.racers.length + 1} · TOP 3 TO WIN`;
+        } else if (race.racers.length === 1) {
+          const gapM = Math.round(race.racers[0].gap);
+          secEl.textContent = gapM <= 0
+            ? `RIVAL BEHIND BY ${Math.abs(gapM)}M`
+            : `RIVAL AHEAD BY ${gapM}M`;
         } else {
-          const gapM = Math.round(race.rivalDist);
-          secEl.textContent = gapM <= 0 ? `RIVAL BEHIND BY ${Math.abs(gapM)}M` : `RIVAL AHEAD BY ${gapM}M`;
+          secEl.textContent = 'OBJECTIVE: COMPLETE THE COURSE';
         }
 
         if (race.bonusToastTimer > 0) {
@@ -2559,7 +3103,16 @@
           return;
         }
         if (race.distance >= race.event.distance) {
-          if (race.event.mode === 'battle' && race.rivalDist > 8) {
+          if (race.racers.length > 1) {
+            race.finishPosition = getPlayerRacePosition();
+            const podium = race.finishPosition <= 3;
+            finishRace(
+              podium,
+              podium
+                ? `Finished ${getPositionLabel(race.finishPosition)} of ${race.racers.length + 1}; podium secured.`
+                : `Finished ${getPositionLabel(race.finishPosition)} of ${race.racers.length + 1}; a top-three finish is required.`
+            );
+          } else if (race.event.mode === 'battle' && race.racers[0].gap > 8) {
             finishRace(false, 'Your rival crossed the finish line ahead of you.');
           } else {
             finishRace(true, `Completed ${race.event.title} with $${race.bonusCash.toLocaleString()} in style bonuses.`);
@@ -2582,8 +3135,9 @@
         if (race && race.event) startRace(race.event);
       });
       document.getElementById('btnQuitToCareer').addEventListener('click', () => {
-        rivalMesh.visible = false;
-        copMesh.visible = false;
+        releaseAllControls();
+        rivalMeshes.forEach(mesh => { mesh.visible = false; });
+        copMeshes.forEach(mesh => { mesh.visible = false; });
         clearTrafficMeshes();
         clearRoadblocks();
         setScreen('CAREER');

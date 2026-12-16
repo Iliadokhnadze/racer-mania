@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Need for Speed: Undercover — Tri-City Bay 3D</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -168,16 +168,16 @@
         <!-- Bottom Speedometer, Nitro Gauge & Touch Controls -->
         <div class="flex items-end justify-between gap-3">
           <!-- Touch Steering & Nitro Controls -->
-          <div class="flex items-center gap-2 hud-interactive">
-            <button id="touchLeft" class="touch-pad-btn w-12 h-12 sm:w-14 sm:h-14 rounded-xl flex items-center justify-center text-lg font-black text-white">
+          <div class="flex items-center gap-2 hud-interactive race-steering-controls">
+            <button id="touchLeft" aria-label="Steer left" class="touch-pad-btn w-12 h-12 sm:w-14 sm:h-14 rounded-xl flex items-center justify-center text-lg font-black text-white">
               ←
             </button>
-            <button id="touchRight" class="touch-pad-btn w-12 h-12 sm:w-14 sm:h-14 rounded-xl flex items-center justify-center text-lg font-black text-white">
+            <button id="touchRight" aria-label="Steer right" class="touch-pad-btn w-12 h-12 sm:w-14 sm:h-14 rounded-xl flex items-center justify-center text-lg font-black text-white">
               →
             </button>
           </div>
 
-          <div class="glass-panel rounded-2xl px-2.5 py-2 text-center">
+          <div class="glass-panel rounded-2xl px-2.5 py-2 text-center race-gauges">
             <div class="flex items-center justify-center gap-1 sm:gap-2">
               <svg viewBox="0 0 100 100" class="gauge-svg" role="img" aria-label="Speedometer">
                 <circle cx="50" cy="50" r="46" fill="#080d16" fill-opacity="0.88" stroke="rgba(255,255,255,0.18)" stroke-width="2"></circle>
@@ -202,7 +202,7 @@
             </div>
             <div class="mt-1 px-1">
               <div class="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-sky-300 mb-1">
-                <span>NITROUS [SPACE]</span>
+                <span>NITROUS</span>
                 <span id="nitroPercent">100%</span>
               </div>
               <div class="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden border border-white/10">
@@ -212,11 +212,11 @@
           </div>
 
           <!-- Touch Gas / Brake / Nitro -->
-          <div class="flex items-center gap-2 hud-interactive">
+          <div class="flex items-center gap-2 hud-interactive race-driving-controls">
             <button id="touchBrake" class="touch-pad-btn px-3 h-12 sm:h-14 rounded-xl flex items-center justify-center text-xs font-black uppercase text-rose-300">
               BRK
             </button>
-            <button id="touchNitro" class="touch-pad-btn px-3.5 h-12 sm:h-14 rounded-xl flex items-center justify-center text-xs font-black uppercase text-sky-300">
+            <button id="touchNitro" aria-label="Toggle nitrous" aria-pressed="false" class="touch-pad-btn px-3.5 h-12 sm:h-14 rounded-xl flex items-center justify-center text-xs font-black uppercase text-sky-300">
               NOS
             </button>
             <button id="touchGas" class="touch-pad-btn px-3.5 h-12 sm:h-14 rounded-xl flex items-center justify-center text-xs font-black uppercase text-emerald-300">
